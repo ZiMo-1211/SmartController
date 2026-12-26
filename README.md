@@ -18,9 +18,8 @@
   - [4. 克隆项目](#4-克隆项目)
   - [5. 安装依赖](#5-安装依赖)
 - [项目配置](#项目配置)
-  - [1. 后端服务器地址](#1-后端服务器地址)
-  - [2. 讯飞语音开放平台凭证](#2-讯飞语音开放平台凭证)
-  - [3. 签名证书配置](#3-签名证书配置)
+  - [1. 设备地址（进迭 K1 板端服务）](#1-设备地址进迭-k1-板端服务)
+  - [2. 签名证书配置](#2-签名证书配置)
 - [运行步骤](#运行步骤)
   - [方式一：使用 DevEco Studio 运行](#方式一使用-deveco-studio-运行)
   - [方式二：使用命令行构建](#方式二使用命令行构建)
@@ -37,16 +36,17 @@
 
 ## 项目简介
 
-SmartController 是一款面向工业物联网场景的智能控制终端应用，运行于 HarmonyOS / OpenHarmony 系统。应用通过 WebSocket 与后端 "小智" AI 服务保持长连接，结合讯飞语音实时识别（ASR）技术，实现语音对话式设备控制。同时支持十合一工业传感器数据的实时监测与可视化展示，以及远程执行器控制。
+SmartController 是一款面向工业物联网场景的智能控制终端应用，运行于 HarmonyOS / OpenHarmony 系统。语音识别、对话推理与语音合成都运行在局域网内的 **进迭时空 K1（SpacemiT K1）开发板** 上：应用先通过本地 WebSocket 将麦克风音频发送到板端 **SenseVoice** 模型完成语音识别（ASR），再通过小智协议将识别文本发往板端小智服务，由板端本地大模型推理、本地语音合成回复，实现语音对话式设备控制。整条语音链路不依赖讯飞等云端服务，也无需任何云凭证。同时支持十合一工业传感器数据的实时监测与可视化展示，以及远程执行器控制。
 
 ---
 
 ## 功能特性
 
 ### 语音对话控制
-- 集成讯飞语音实时语音识别（ASR），支持中文普通话识别
-- 通过 WebSocket 将语音指令发送至后端 AI 服务，实现语音控制设备
-- 支持语音输入按钮交互，实时显示识别文本和 AI 回复
+- 语音识别由进迭 K1 板端本地 **SenseVoice** 模型完成（`ws://{设备IP}:8007`），无需云端鉴权，局域网内即可使用
+- 支持两种说话方式：**按住说话**（按住录音、松开发送）和 **点击说话**（短按开始、再点一下结束）
+- 识别出的文本通过小智 WebSocket 协议发送至板端小智服务（`ws://{设备IP}:8000/xiaozhi/v1/`），由板端本地大模型推理并生成回复
+- 实时显示识别状态与 AI 回复文本，识别出错或超时会在界面给出提示
 
 ### 环境数据监测
 - 实时获取十合一工业传感器数据：二氧化碳、TVOC、甲醛、PM2.5、湿度、温度、PM10、PM1.0、光照度、噪声
@@ -60,9 +60,10 @@ SmartController 是一款面向工业物联网场景的智能控制终端应用�
 - 实时状态指示器反馈设备状态
 
 ### 实时通信
-- WebSocket 长连接，支持心跳检测（20秒间隔）
-- WiFi 断线自动重连（1.5秒延迟）
-- HTTP 轮询传感器数据（1秒间隔），请求失败时自动降级为模拟数据
+- 小智 WebSocket 长连接，支持心跳检测（20 秒间隔）
+- WiFi 断线自动重连（1.5 秒延迟）
+- 本地语音识别 WebSocket：连接 5 秒 / 就绪 5 秒 / 识别结果 15 秒超时，单次录音最长 60 秒
+- HTTP 轮询传感器数据（1 秒间隔），请求失败时自动降级为模拟数据
 
 ---
 
@@ -80,6 +81,8 @@ SmartController 是一款面向工业物联网场景的智能控制终端应用�
 | IDE | DevEco Studio |
 | 构建工具 | Hvigor |
 | 包管理 | ohpm |
+| 语音识别（ASR） | 进迭 K1 板端 SenseVoice 本地模型（WebSocket 端口 8007） |
+| 对话 / 大模型 / 合成 | 板端小智服务（端口 8000）+ 本地大模型（端口 8097）+ 本地语音合成（端口 8092） |
 
 ---
 
@@ -100,7 +103,7 @@ SmartController/
 │   │   │   ├── entrybackupability/
 │   │   │   │   └── EntryBackupAbility.ets  # 备份恢复能力
 │   │   │   ├── common/
-│   │   │   │   └── Constants.ets      # 常量定义 + 讯飞配置
+│   │   │   │   └── Constants.ets      # 常量定义（语音采样参数等，已移除讯飞配置）
 │   │   │   ├── pages/
 │   │   │   │   ├── Index.ets          # 主框架（底部 Tab 导航）
 │   │   │   │   ├── ChatPage.ets       # 对话页（语音聊天 + AI 对话）
@@ -108,14 +111,14 @@ SmartController/
 │   │   │   │   ├── DeviceHomePage.ets # 设备页（控制台 + 日志）
 │   │   │   │   └── TrendChartCard.ets # 趋势图表组件
 │   │   │   ├── network/
-│   │   │   │   ├── API_URL.ets        # 服务器 IP 配置
-│   │   │   │   ├── network_connect.ets # WebSocket 连接管理
+│   │   │   │   ├── API_URL.ets        # 板端设备 IP 配置（持久化 + 默认 192.168.3.6）
+│   │   │   │   ├── network_connect.ets # 小智 WebSocket 连接管理（端口 8000）
 │   │   │   │   ├── get_data.ets       # HTTP 数据获取 + 数据模型
 │   │   │   │   ├── isconnect.ets      # 网络状态检测
 │   │   │   │   └── API_risc.ets       # API 备用
 │   │   │   ├── managers/
-│   │   │   │   ├── XfyunAuth.ets      # 讯飞鉴权 URL 生成
-│   │   │   │   ├── AsrWebSocketManager.ets # 讯飞 ASR WebSocket 管理
+│   │   │   │   ├── XfyunAuth.ets      # 【已废弃】讯飞鉴权占位类（无实际逻辑）
+│   │   │   │   ├── AsrWebSocketManager.ets # 板端本地 ASR（SenseVoice，端口 8007）管理
 │   │   │   │   ├── AudioCaptureManager.ets  # 音频采集管理
 │   │   │   │   └── PermissionManager.ets    # 权限管理
 │   │   │   ├── models/
@@ -147,7 +150,7 @@ SmartController/
 │   │   │   ├── utils/
 │   │   │   │   ├── AlarmUtils.ets     # 报警生成工具
 │   │   │   │   ├── DateUtils.ets      # 日期工具
-│   │   │   │   └── VoiceRecognizer.ets # 语音识别封装
+│   │   │   │   └── VoiceRecognizer.ets # 语音识别占位封装（当前未启用）
 │   │   │   └── constants/
 │   │   │       ├── AppColors.ets      # 颜色常量
 │   │   │       └── AppDimensions.ets  # 尺寸常量
@@ -193,9 +196,14 @@ SmartController/
 
 ### 设备要求
 
-- HarmonyOS / OpenHarmony 设备（真机或模拟器）
-- 设备需支持 WiFi 连接
-- 设备需配备麦克风（语音功能需要）
+**运行应用的 HarmonyOS / OpenHarmony 设备**：
+- 真机或模拟器，需支持 WiFi 连接
+- 需配备麦克风（语音功能需要）
+
+**板端本地 AI 设备（进迭时空 K1 开发板）**：
+- 与运行应用的设备处于**同一局域网**，板端需部署并启动小智服务与本地模型（详见下方 [设备地址](#1-设备地址进迭-k1-板端服务) 中的端口说明）
+- 板端需开放以下端口：`8090`（传感器 HTTP）、`8000`（小智对话 WebSocket）、`8007`（本地语音识别）、`8097`（本地大模型）、`8092`（本地语音合成）
+- 语音识别、对话推理、语音合成都由板端本地模型完成，**不需要外网连接，也不需要任何云端账号或凭证**
 
 ---
 
@@ -218,7 +226,7 @@ SmartController/
 
 ### 3. 配置签名证书
 
-> **注意**：项目中的签名证书为示例证书，不可用于正式发布。你需要配置自己的签名证书。
+> **注意**：仓库中的 `build-profile.json5` 未包含签名配置（本机证书路径与密码等敏感信息未上传），需要你自己配置签名后才能真机运行。
 
 1. 在 DevEco Studio 中进入 **File > Project Structure > Signing Configs**
 2. 勾选 **Automatically generate signature**，登录华为开发者账号
@@ -230,7 +238,7 @@ SmartController/
 ### 4. 克隆项目
 
 ```bash
-git clone https://github.com/Neonrey-hub/SmartController.git
+git clone https://github.com/ZiMo-1211/SmartController.git
 cd SmartController
 ```
 
@@ -245,7 +253,7 @@ ohpm install
 ```
 
 依赖包括：
-- `@ohos/crypto-js` (^2.0.0) — 用于讯飞 API HMAC-SHA256 签名
+- 运行时依赖：无（已移除讯飞 SDK 相关依赖 `@ohos/crypto-js`，语音识别改为直连板端本地服务，不再需要签名鉴权）
 - `@ohos/hypium` (1.0.25) — 单元测试框架（开发依赖）
 - `@ohos/hamock` (1.0.0) — 测试 Mock 工具（开发依赖）
 
@@ -255,40 +263,38 @@ ohpm install
 
 在运行项目之前，需要根据你的实际环境修改以下配置。
 
-### 1. 后端服务器地址
+### 1. 设备地址（进迭 K1 板端服务）
 
-修改文件 `entry/src/main/ets/network/API_URL.ets`：
+应用的所有网络请求都指向同一块 **进迭时空 K1 开发板** 的 IP（默认 `192.168.3.6`）。语音识别、对话推理和语音合成都由该板端的本地模型完成，整条语音链路无需云端凭证、无需外网。板端同时运行以下服务：
+
+| 端口 | 协议 | 服务 | 用途 |
+|------|------|------|------|
+| 8090 | HTTP | 传感器数据服务 | `GET /api/status`，获取传感器与执行器状态 |
+| 8000 | WebSocket | 小智服务 | `ws://{IP}:8000/xiaozhi/v1/`，接收识别文本并返回 AI 回复 |
+| 8007 | WebSocket | 本地语音识别（SenseVoice） | 接收麦克风 PCM 音频并返回识别文本 |
+| 8097 | — | 本地大模型 | 由小智服务调用，完成对话推理 |
+| 8092 | — | 本地语音合成（TTS） | 由小智服务调用，完成语音合成 |
+
+修改设备地址有两种方式：
+
+**方式一（推荐）：应用内修改**
+
+进入应用「设备」页，点击「设置IP」，输入开发板的局域网 IP 后点击「确定」。地址会持久化保存到本地 Preferences（`api_config`），下次启动自动生效，并触发网络连接自动重连。
+
+**方式二：修改默认地址**
+
+修改 `entry/src/main/ets/network/API_URL.ets`：
 
 ```typescript
-// 将 IP 地址改为你自己的后端服务器地址
-export let API_URL = "119.29.15.120"
+// 默认板端地址（应用内未设置过 IP 时使用）
+const DEFAULT_API_URL: string = '192.168.3.6';
 ```
 
-该地址用于：
-- **HTTP 接口**：`http://{API_URL}:8090/api/status` — 获取传感器数据
-- **WebSocket 通信**：`ws://{API_URL}:8000/xiaozhi/v1/` — 与后端 AI 服务通信
+> **确保运行应用的设备与进迭 K1 开发板处于同一局域网，板端对应服务已启动且端口未被防火墙拦截。** 语音识别固定连接 `ws://{API_URL}:8007`，端口无需也无法在界面中修改。
 
-> **确保你的后端服务已启动并监听对应端口（8090 和 8000）。**
+### 2. 签名证书配置
 
-### 2. 讯飞语音开放平台凭证
-
-修改文件 `entry/src/main/ets/common/Constants.ets`：
-
-```typescript
-// 替换为你自己在讯飞开放平台申请的凭证
-static readonly XFYUN_APP_ID: string = "你的APPID"
-static readonly XFYUN_API_KEY: string = "你的APIKey"
-static readonly XFYUN_API_SECRET: string = "你的APISecret"
-```
-
-**获取方式**：
-1. 前往 [讯飞开放平台](https://www.xfyun.cn/) 注册账号
-2. 创建应用，开通 **实时语音转写（WebSocket）** 服务
-3. 在控制台获取 `APPID`、`APIKey`、`APISecret`
-
-### 3. 签名证书配置
-
-修改项目根目录 `build-profile.json5` 中的 `signingConfigs`：
+仓库中的 `build-profile.json5` 不包含签名配置。推荐在 DevEco Studio 中进入 **File > Project Structure > Signing Configs**，勾选 **Automatically generate signature** 自动签名；如需手动配置，在项目根目录 `build-profile.json5` 的 `app` 下新增 `signingConfigs`，并在 `products` 对应项中加入 `"signingConfig": "default"`：
 
 ```json5
 "signingConfigs": [
@@ -394,13 +400,36 @@ hdc shell aa start -a EntryAbility -b com.smartcontroller.app
 
 ### WebSocket 通信
 
+应用使用两条独立的 WebSocket 连接：一条连接板端小智服务（对话），一条连接板端本地语音识别服务（ASR）。
+
+#### 小智对话 WebSocket（端口 8000）
+
 | 项目 | 说明 |
 |------|------|
 | 地址 | `ws://{API_URL}:8000/xiaozhi/v1/` |
-| 连接参数 | Header: `Protocol-Version: 1`、`device-id`（WiFi MAC）、`client-id`（随机 UUID） |
-| 心跳间隔 | 20 秒，发送 `{"type": "hello"}` 帧 |
-| 重连策略 | WiFi 恢复后 1.5 秒自动重连 |
-| 消息格式 | JSON，通过 `type` 字段区分：`tts`（服务端回复）、`hello`（握手）、`listen`（用户发送） |
+| 连接参数 | Header: `Protocol-Version: 1`、`device-id`（进程内随机 UUID，不再读取 WiFi MAC）、`client-id`（随机 UUID） |
+| 心跳间隔 | 20 秒，发送 `hello` 帧（`version: 1`、`features.mcp: true`、`audio_params`: pcm / 16000Hz / 单声道 / 帧长 60ms） |
+| 重连策略 | WiFi 恢复后 1.5 秒自动重连；发送识别文本时若未连接也会先重连 |
+| 发送格式 | `{"type":"listen","state":"detect","text":"识别出的文本"}` |
+| 接收格式 | `{"type":"tts","text":"AI 回复文本","session_id":"..."}`，写入对话列表展示 |
+| 板端处理链路 | 小智服务调用本地大模型（8097）推理，再由本地语音合成（8092）生成语音 |
+
+#### 本地语音识别 WebSocket（端口 8007）
+
+语音识别由进迭 K1 板端的 **SenseVoice** 本地模型提供（设备端 `asr_ws_server.py`），**无需任何鉴权**。
+
+| 方向 | 帧类型 | 说明 |
+|------|--------|------|
+| 服务端 → 客户端 | `{"type":"ready"}` | 连接就绪，可以开始发送音频 |
+| 客户端 → 服务端 | `{"type":"config","sample_rate":16000}` | 配置采样率 |
+| 服务端 → 客户端 | `{"type":"config_ok"}` | 配置确认 |
+| 客户端 → 服务端 | 二进制 PCM | s16le / 16kHz / 单声道，按 3200 字节（100ms）分帧，可多帧发送，单次最长 60 秒 |
+| 客户端 → 服务端 | `{"type":"end"}` | 结束录音并提交识别 |
+| 服务端 → 客户端 | `{"type":"result","text":"...","ms":...,"audio_sec":...}` | 返回最终识别文本、耗时与音频时长 |
+| 客户端 → 服务端 | `{"type":"ping"}` / `{"type":"reset"}` | 长按期间心跳保活 / 重置会话 |
+| 服务端 → 客户端 | `{"type":"pong"}` / `{"type":"reset_ok"}` / `{"type":"error","message":"..."}` | 心跳响应 / 重置确认 / 错误信息 |
+
+客户端可靠性策略：连接超时 5 秒、就绪超时 5 秒、结果超时 15 秒、心跳超时 5 秒；服务端 `ready` 之前采集的音频会先缓存再补发，避免"按下即说话"丢帧。
 
 ---
 
@@ -410,12 +439,13 @@ hdc shell aa start -a EntryAbility -b com.smartcontroller.app
 
 | 权限名称 | 用途 | 申请时机 |
 |----------|------|----------|
-| `ohos.permission.MICROPHONE` | 语音采集（讯飞 ASR） | 使用时动态申请 |
-| `ohos.permission.INTERNET` | 网络通信（HTTP + WebSocket） | 安装时自动授予 |
-| `ohos.permission.GET_WIFI_INFO` | 获取 WiFi 连接信息 | 安装时自动授予 |
-| `ohos.permission.GET_WIFI_LOCAL_MAC` | 获取设备 WiFi MAC 地址（作为 device-id） | 安装时自动授予 |
+| `ohos.permission.MICROPHONE` | 语音采集（音频发送至板端本地 ASR 识别） | 使用时动态申请 |
+| `ohos.permission.INTERNET` | 网络通信（HTTP + WebSocket，访问板端服务） | 安装时自动授予 |
+| `ohos.permission.GET_WIFI_INFO` | 监听 WiFi 连接状态，用于断线自动重连 | 安装时自动授予 |
 
-> **注意**：麦克风权限为动态权限，首次使用语音功能时会弹出授权对话框，用户需手动允许。
+> **注意**：
+> - 麦克风权限为动态权限，首次使用语音功能时会弹出授权对话框，用户需手动允许。
+> - 应用不再申请受限权限 `ohos.permission.GET_WIFI_LOCAL_MAC`：`device-id` 改为进程内随机生成的 UUID（小智协议仅将其作为字符串标识），避免自动签名未授权时安装失败。
 
 ---
 
@@ -423,9 +453,7 @@ hdc shell aa start -a EntryAbility -b com.smartcontroller.app
 
 ### 运行时依赖
 
-| 库名 | 版本 | 用途 |
-|------|------|------|
-| `@ohos/crypto-js` | ^2.0.0 | 讯飞 API HMAC-SHA256 签名计算 |
+无。语音识别已改为直连板端本地服务，不再依赖云端 SDK（原 `@ohos/crypto-js` 讯飞签名依赖已移除）。
 
 ### 开发依赖
 
@@ -440,7 +468,7 @@ hdc shell aa start -a EntryAbility -b com.smartcontroller.app
 |------|------|
 | `@kit.NetworkKit` (webSocket) | WebSocket 通信 |
 | `@ohos.net.http` | HTTP 请求 |
-| `@ohos.net.webSocket` | 讯飞 ASR WebSocket |
+| `@ohos.net.webSocket` | 板端本地 ASR（SenseVoice）WebSocket 通信 |
 | `@ohos.wifiManager` | WiFi 状态监听 |
 | `@kit.ArkTS` (util) | UUID 生成、Base64 编解码 |
 | `@kit.ArkUI` (promptAction) | Toast 提示 |
@@ -457,23 +485,33 @@ hdc shell aa start -a EntryAbility -b com.smartcontroller.app
 ### Q: 真机无法安装应用
 **A**: 确保设备已开启开发者模式和 USB 调试模式。部分设备需要在拨号界面输入特定代码开启开发者选项。
 
-### Q: 语音功能无法使用
-**A**: 检查以下几点：
+### Q: 语音功能无法使用（提示连接失败 / 连接超时 / 语音服务就绪超时）
+**A**: 语音识别已改为板端本地模型，不再需要讯飞凭证，请检查以下几点：
 1. 确认麦克风权限已授予
-2. 确认 `Constants.ets` 中的讯飞凭证配置正确
-3. 确认设备已连接网络（讯飞 ASR 需要 WebSocket 连接）
+2. 确认 `API_URL`（默认 `192.168.3.6`，可在「设备」页「设置IP」修改）是进迭 K1 开发板的实际 IP
+3. 确认手机/终端与开发板在同一局域网，且板端本地语音识别服务（SenseVoice，端口 8007）已启动
+4. 确认板端防火墙未拦截 8007 端口，可在日志中搜索 `[本地ASR]` 查看具体报错
+
+### Q: 语音识别成功，但收不到 AI 回复
+**A**: 检查以下几点：
+1. 确认板端小智服务已启动并监听 8000 端口（`ws://{IP}:8000/xiaozhi/v1/`）
+2. 确认板端本地大模型（8097）与本地语音合成（8092）服务正常运行
+3. 查看应用日志中 WebSocket 连接状态与 `📩 收到服务端消息` 日志
+
+### Q: 如何更换进迭 K1 开发板 / 设备 IP？
+**A**: 直接在应用「设备」页点击「设置IP」输入新的开发板 IP，保存后会自动重连；新地址持久化在本地，重启应用仍然生效。也可以在 `entry/src/main/ets/network/API_URL.ets` 中修改 `DEFAULT_API_URL` 作为默认值（仅在应用内未设置过 IP 时生效）。
 
 ### Q: 传感器数据不更新
 **A**: 检查以下几点：
-1. 确认 `API_URL.ets` 中的服务器地址正确
-2. 确认后端服务已启动（端口 8090）
-3. 确认设备与服务器在同一网络或服务器可公网访问
-4. 如果后端不可用，应用会自动降级为模拟数据模式
+1. 确认 `API_URL.ets` 中的设备地址（或应用内设置的 IP）是进迭 K1 开发板的实际地址
+2. 确认板端传感器服务已启动（端口 8090）
+3. 确认运行应用的设备与开发板在同一网络可互相访问
+4. 如果板端不可用，应用会自动降级为模拟数据模式
 
 ### Q: WebSocket 连接失败
 **A**: 检查以下几点：
-1. 确认后端 WebSocket 服务已启动（端口 8000）
-2. 确认服务器防火墙已放行 8000 端口
+1. 确认板端小智服务已启动（端口 8000）
+2. 确认开发板防火墙已放行 8000 端口，且终端与开发板在同一局域网
 3. 查看设备日志中 WebSocket 连接错误信息
 
 ### Q: ohpm install 失败
